@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"syscall"
 
@@ -143,16 +144,17 @@ func run(ctx context.Context, root string, parallel bool, jobs int, list bool, d
 	return summarize(root, repos, results, ctx.Err() != nil)
 }
 
-// summarize prints the tallies and the output of every failed pull, and
+// summarize prints the tallies, the repos that were updated, and the output
+// of every failed pull, and
 // returns the exit code for the run. An interrupted run reports what it did
 // not get to, and exits 130 whatever the results were.
 func summarize(root string, repos []string, results []puller.Result, interrupted bool) int {
-	var updated, upToDate, skipped, canceled int
-	var failed []puller.Result
+	var upToDate, skipped, canceled int
+	var updated, failed []puller.Result
 	for _, r := range results {
 		switch r.Status {
 		case puller.Updated:
-			updated++
+			updated = append(updated, r)
 		case puller.UpToDate:
 			upToDate++
 		case puller.Skipped:
@@ -164,7 +166,21 @@ func summarize(root string, repos []string, results []puller.Result, interrupted
 		}
 	}
 
-	fmt.Printf("\n%d updated, %d up to date, %d skipped, %d failed", updated, upToDate, skipped, len(failed))
+	// Parallel runs finish in any order; sort so the lists are easy to scan.
+	byName := func(rs []puller.Result) {
+		sort.Slice(rs, func(i, j int) bool { return rs[i].Repo < rs[j].Repo })
+	}
+	byName(updated)
+	byName(failed)
+
+	if len(updated) > 0 {
+		fmt.Printf("\nUpdated (%d):\n", len(updated))
+		for _, r := range updated {
+			fmt.Printf("  ✓ %s\n", display(root, r.Repo))
+		}
+	}
+
+	fmt.Printf("\n%d updated, %d up to date, %d skipped, %d failed", len(updated), upToDate, skipped, len(failed))
 	if canceled > 0 {
 		fmt.Printf(", %d canceled", canceled)
 	}
